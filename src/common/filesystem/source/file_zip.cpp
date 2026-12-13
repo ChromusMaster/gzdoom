@@ -60,6 +60,10 @@ namespace FileSys {
 static constexpr uint64_t ZIP_MAX_ENTRY_SIZE = 1536ull * 1024 * 1024;
 // Largest total of uncompressed data accepted from all entries of one archive (1.5 GiB).
 static constexpr uint64_t ZIP_MAX_TOTAL_SIZE = 1536ull * 1024 * 1024;
+// Entries whose compressed data is larger than this are also checked for compression ratio.
+static constexpr uint64_t ZIP_RATIO_CHECK_MIN_COMPRESSED = 50ull * 1024 * 1024;
+// Maximum allowed uncompressed/compressed ratio for those large entries.
+static constexpr uint64_t ZIP_MAX_RATIO = 100;
 
 static size_t Zip_CentralEntrySize(const char *p, const char *end)
 {
@@ -342,6 +346,14 @@ bool FZipFile::Open(LumpFilterInfo* filter, FileSystemMessageFunc Printf)
 		if (LocalHeaderOffset > fileSize || CompressedSize > fileSize - LocalHeaderOffset)
 		{
 			Printf(FSMessageLevel::Error, "%s: '%s' lies outside the file.\n", FileName, name.c_str());
+			skipped++;
+			continue;
+		}
+
+		// Large entries that expand far beyond their compressed size are typical zip bombs.
+		if (CompressedSize > ZIP_RATIO_CHECK_MIN_COMPRESSED && UncompressedSize > ZIP_MAX_RATIO * (uint64_t)CompressedSize)
+		{
+			Printf(FSMessageLevel::Error, "%s: '%s' has a compression ratio above %llu:1 and was skipped.\n", FileName, name.c_str(), (unsigned long long)ZIP_MAX_RATIO);
 			skipped++;
 			continue;
 		}
