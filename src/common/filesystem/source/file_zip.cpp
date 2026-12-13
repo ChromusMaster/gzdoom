@@ -58,6 +58,8 @@ namespace FileSys {
 
 // Largest uncompressed entry accepted from a ZIP archive (1.5 GiB).
 static constexpr uint64_t ZIP_MAX_ENTRY_SIZE = 1536ull * 1024 * 1024;
+// Largest total of uncompressed data accepted from all entries of one archive (1.5 GiB).
+static constexpr uint64_t ZIP_MAX_TOTAL_SIZE = 1536ull * 1024 * 1024;
 
 static size_t Zip_CentralEntrySize(const char *p, const char *end)
 {
@@ -242,6 +244,8 @@ bool FZipFile::Open(LumpFilterInfo* filter, FileSystemMessageFunc Printf)
 	dirptr = (char*)directory;
 	AllocateEntries(NumLumps);
 	auto Entry = Entries;
+	uint64_t totalUncompressed = 0;
+	bool totalExceeded = false;
 	for (uint32_t i = 0; i < NumLumps; i++)
 	{
 		FZipCentralDirectoryInfo *zip_fh = (FZipCentralDirectoryInfo *)dirptr;
@@ -341,6 +345,16 @@ bool FZipFile::Open(LumpFilterInfo* filter, FileSystemMessageFunc Printf)
 			skipped++;
 			continue;
 		}
+
+		// Stop accepting entries once the archive's total uncompressed size would exceed the limit.
+		if (totalExceeded || totalUncompressed + UncompressedSize > ZIP_MAX_TOTAL_SIZE)
+		{
+			if (!totalExceeded) Printf(FSMessageLevel::Error, "%s: total uncompressed size exceeds the %llu MB limit; the remaining entries were skipped.\n", FileName, (unsigned long long)(ZIP_MAX_TOTAL_SIZE >> 20));
+			totalExceeded = true;
+			skipped++;
+			continue;
+		}
+		totalUncompressed += UncompressedSize;
 
 		Entry->FileName = NormalizeFileName(name.c_str());
 		Entry->Length = UncompressedSize;
