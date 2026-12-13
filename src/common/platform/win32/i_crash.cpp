@@ -389,6 +389,7 @@ static HANDLE WriteMyMiniDump (void)
 					{
 						good = id;
 					}
+					CloseHandle(thread);
 				}
 			}
 		}

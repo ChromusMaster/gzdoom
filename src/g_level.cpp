@@ -2161,6 +2161,7 @@ void G_ReadSnapshots(FResourceFile *resf)
 			i = FindLevelInfo(mapname.GetChars());
 			if (i != nullptr)
 			{
+				i->Snapshot.Clean(); // a duplicate entry name must not overwrite (leak) the previous buffer
 				i->Snapshot = resf->GetRawData(j);
 			}
 		}
@@ -2171,6 +2172,7 @@ void G_ReadSnapshots(FResourceFile *resf)
 			{
 				ptrdiff_t maplen = ptr - name;
 				FString mapname(name, (size_t)maplen);
+				TheDefaultLevelInfo.Snapshot.Clean();
 				TheDefaultLevelInfo.Snapshot = resf->GetRawData(j);
 			}
 		}
