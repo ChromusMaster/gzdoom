@@ -334,7 +334,7 @@ FTextureBuffer FTexture::CreateTexBuffer(int translation, int flags)
 		auto store = Get8BitPixels(false);
 		const uint8_t* p = store.Data();
 
-		result.mBuffer = new uint8_t[w * h];
+		result.mBuffer = new uint8_t[(size_t)w * h];
 		result.mWidth = w;
 		result.mHeight = h;
 		result.mContentId = 0;

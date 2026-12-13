@@ -36,6 +36,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <new>
 #include "fs_stringpool.h"
 
 namespace FileSys {
@@ -95,7 +96,7 @@ StringPool::Block *StringPool::AddBlock(size_t size)
 	auto mem = (Block *)malloc(size);
 	if (mem == nullptr)
 	{
-		
+		throw std::bad_alloc();
 	}
 	mem->Limit = (uint8_t *)mem + size;
 	mem->Avail = &mem[1];

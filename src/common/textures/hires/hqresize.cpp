@@ -225,7 +225,7 @@ static void scale4x ( uint32_t* inputBuffer, uint32_t* outputBuffer, int inWidth
 {
 	int width = 2* inWidth;
 	int height = 2 * inHeight;
-	uint32_t * buffer2x = new uint32_t[width*height];
+	uint32_t * buffer2x = new uint32_t[(size_t)width*height];
 
 	scale2x ( reinterpret_cast<uint32_t*> ( inputBuffer ), reinterpret_cast<uint32_t*> ( buffer2x ), inWidth, inHeight );
 	width *= 2;
@@ -244,7 +244,7 @@ static unsigned char *scaleNxHelper( void (*scaleNxFunction) ( uint32_t* , uint3
 {
 	outWidth = N * inWidth;
 	outHeight = N *inHeight;
-	unsigned char * newBuffer = new unsigned char[outWidth*outHeight*4];
+	unsigned char * newBuffer = new unsigned char[(size_t)outWidth*outHeight*4];
 
 	scaleNxFunction ( reinterpret_cast<uint32_t*> ( inputBuffer ), reinterpret_cast<uint32_t*> ( newBuffer ), inWidth, inHeight );
 	delete[] inputBuffer;
@@ -260,7 +260,7 @@ static unsigned char *normalNx(const int N,
 {
 	outWidth = N * inWidth;
 	outHeight = N *inHeight;
-	unsigned char * newBuffer = new unsigned char[outWidth*outHeight*4];
+	unsigned char * newBuffer = new unsigned char[(size_t)outWidth*outHeight*4];
 
 	uint32_t *const inBuffer = reinterpret_cast<uint32_t *>(inputBuffer);
 	uint32_t *const outBuffer = reinterpret_cast<uint32_t *>(newBuffer);
@@ -310,7 +310,7 @@ static unsigned char *hqNxAsmHelper( void (*hqNxFunction) ( int*, unsigned char*
 	cImageIn.SetImage(inputBuffer, inWidth, inHeight, 32);
 	cImageIn.Convert32To17();
 
-	unsigned char * newBuffer = new unsigned char[outWidth*outHeight*4];
+	unsigned char * newBuffer = new unsigned char[(size_t)outWidth*outHeight*4];
 	hqNxFunction( reinterpret_cast<int*>(cImageIn.m_pBitmap), newBuffer, cImageIn.m_Xres, cImageIn.m_Yres, outWidth*4 );
 	delete[] inputBuffer;
 	return newBuffer;
@@ -335,7 +335,7 @@ static unsigned char *hqNxHelper( void (HQX_CALLCONV *hqNxFunction) ( unsigned*,
 	outWidth = N * inWidth;
 	outHeight = N *inHeight;
 
-	unsigned char * newBuffer = new unsigned char[outWidth*outHeight*4];
+	unsigned char * newBuffer = new unsigned char[(size_t)outWidth*outHeight*4];
 	hqNxFunction( reinterpret_cast<unsigned*>(inputBuffer), reinterpret_cast<unsigned*>(newBuffer), inWidth, inHeight );
 	delete[] inputBuffer;
 	return newBuffer;
@@ -376,7 +376,7 @@ static unsigned char *xbrzHelper( void (*xbrzFunction) ( size_t, const uint32_t*
 	outWidth = N * inWidth;
 	outHeight = N *inHeight;
 
-	unsigned char * newBuffer = new unsigned char[outWidth*outHeight*4];
+	unsigned char * newBuffer = new unsigned char[(size_t)outWidth*outHeight*4];
 
 	const int thresholdWidth  = gl_texture_hqresize_mt_width;
 	const int thresholdHeight = gl_texture_hqresize_mt_height;
