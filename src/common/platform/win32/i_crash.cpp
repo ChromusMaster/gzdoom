@@ -58,6 +58,8 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <ctype.h>
+#include <string.h>
 #include "resource.h"
 #include "version.h"
 #include "m_swap.h"
@@ -69,6 +71,11 @@
 
 #include <time.h>
 #include <miniz.h>
+#include <string>
+#include "c_console.h"
+#if defined(_M_IX86) || defined(_M_X64)
+#include <intrin.h>
+#endif
 
 // MACROS ------------------------------------------------------------------
 
@@ -225,6 +232,7 @@ static void DumpBytes (HANDLE file, uint8_t *address);
 static void AddStackInfo (HANDLE file, void *dumpaddress, DWORD code, CONTEXT *ctxt);
 static void StackWalk (HANDLE file, void *dumpaddress, DWORD *topOfStack, DWORD *jump, CONTEXT *ctxt);
 static void AddToolHelp (HANDLE file);
+static void AddSystemInfo (HANDLE file);
 
 static HANDLE WriteTextReport ();
 static DWORD WINAPI WriteMiniDumpInAnotherThread (LPVOID lpParam);
@@ -644,6 +652,8 @@ HANDLE WriteTextReport ()
 		verinfo.dwPlatformId == VER_PLATFORM_WIN32_WINDOWS ? "9x" : "NT",
 		verinfo.dwMajorVersion, verinfo.dwMinorVersion, verinfo.dwBuildNumber, verinfo.szCSDVersion);
 
+	AddSystemInfo (file);
+
 	CONTEXT *ctxt = CrashPointers.ContextRecord;
 
 	if (ctxt->ContextFlags & CONTEXT_SEGMENTS)
@@ -758,6 +768,108 @@ HANDLE WriteTextReport ()
 // loaded modules.
 //
 //==========================================================================
+
+// Replaces every case-insensitive occurrence of needle in text with repl.
+static std::string ReplaceIgnoreCase (std::string text, const std::string &needle, const char *repl)
+{
+	auto lower = [](std::string s) { for (auto &c : s) c = (char)tolower((unsigned char)c); return s; };
+	const std::string lowerNeedle = lower(needle);
+	if (lowerNeedle.size() < 3)
+		return text; // too short to scrub safely
+	size_t pos = 0;
+	while ((pos = lower(text).find(lowerNeedle, pos)) != std::string::npos)
+	{
+		text.replace(pos, needle.size(), repl);
+		pos += strlen(repl);
+	}
+	return text;
+}
+
+// Removes the user and computer name from text that is written to the report,
+// so the report describes the hardware and the failure but not the owner.
+static std::string ScrubPersonalNames (const std::string &text)
+{
+	std::string out = text;
+	wchar_t value[256];
+	if (GetEnvironmentVariableW (L"USERNAME", value, 256) > 0 && wcslen (value) < 256)
+	{
+		out = ReplaceIgnoreCase (out, FString (value).GetChars(), "<user>");
+	}
+	if (GetEnvironmentVariableW (L"COMPUTERNAME", value, 256) > 0 && wcslen (value) < 256)
+	{
+		out = ReplaceIgnoreCase (out, FString (value).GetChars(), "<computer>");
+	}
+	return out;
+}
+
+#if defined(_M_IX86) || defined(_M_X64)
+// Reads the CPU brand string (for example "Intel(R) Core(TM) i7-...") with CPUID.
+static std::string ReadCPUBrand ()
+{
+	int regs[4] = { 0, 0, 0, 0 };
+	__cpuid (regs, 0x80000000);
+	if ((unsigned)regs[0] < 0x80000004u)
+	{
+		return "unknown";
+	}
+	char brand[49] = { 0 };
+	for (int i = 0; i < 3; ++i)
+	{
+		__cpuid (regs, 0x80000002 + i);
+		memcpy (brand + i * 16, regs, 16);
+	}
+	std::string s (brand);
+	size_t first = s.find_first_not_of (' ');
+	return first == std::string::npos ? "unknown" : s.substr (first);
+}
+#endif
+
+// Hardware, engine version and the last console lines. Nothing here identifies the
+// owner: names are scrubbed and no account, e-mail or network identifiers are read.
+static void AddSystemInfo (HANDLE file)
+{
+	Writef (file, "Engine: %s %s\r\n", GAMENAME, GetVersionString ());
+
+#if defined(_M_IX86) || defined(_M_X64)
+	Writef (file, "CPU: %s\r\n", ReadCPUBrand ().c_str ());
+#endif
+
+	SYSTEM_INFO sysinfo = {};
+	GetNativeSystemInfo (&sysinfo);
+	Writef (file, "Logical processors: %lu  (architecture %u)\r\n",
+		sysinfo.dwNumberOfProcessors, (unsigned)sysinfo.wProcessorArchitecture);
+
+	MEMORYSTATUSEX mem = { sizeof (mem) };
+	if (GlobalMemoryStatusEx (&mem))
+	{
+		Writef (file, "Memory: %lu MB physical, %lu MB free\r\n",
+			(DWORD)(mem.ullTotalPhys >> 20), (DWORD)(mem.ullAvailPhys >> 20));
+	}
+
+	// Display adapters. Driver version is not available from this API.
+	for (DWORD i = 0; i < 8; ++i)
+	{
+		DISPLAY_DEVICEA dev = { sizeof (dev) };
+		if (!EnumDisplayDevicesA (NULL, i, &dev, 0))
+			break;
+		Writef (file, "Display adapter %lu: %s%s\r\n", i, dev.DeviceString,
+			(dev.StateFlags & DISPLAY_DEVICE_ACTIVE) ? " (active)" : "");
+	}
+
+	std::string cmdline = ScrubPersonalNames (std::string (FString (GetCommandLineW ()).GetChars ()));
+	Writef (file, "Command line: %s\r\n", cmdline.c_str ());
+
+	Writef (file, "\r\nRecent console output (oldest first):\r\n");
+	int count = C_RecentLineCount ();
+	for (int i = 0; i < count; ++i)
+	{
+		const char *line = C_RecentLine (i);
+		if (line != nullptr)
+		{
+			Writef (file, "%s\r\n", ScrubPersonalNames (line).c_str ());
+		}
+	}
+}
 
 static void AddToolHelp (HANDLE file)
 {

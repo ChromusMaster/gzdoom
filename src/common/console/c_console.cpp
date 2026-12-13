@@ -364,8 +364,51 @@ static void setmsgcolor (int index, int color)
 }
 
 
+// The most recent console lines, kept so the crash report can show what happened
+// before a crash. Lines are copied into fixed buffers so no allocation is needed
+// when the crash handler reads them. Writes are not locked; the buffer is best effort.
+static constexpr int RecentLineCount = 64;
+static constexpr size_t RecentLineSize = 256;
+static char RecentLines[RecentLineCount][RecentLineSize];
+static unsigned RecentLineTotal;
+
+static void RecordRecentLine(const char *text)
+{
+	char *dst = RecentLines[RecentLineTotal % RecentLineCount];
+	size_t n = 0;
+	for (const char *src = text; *src != '\0' && n + 1 < RecentLineSize; ++src)
+	{
+		unsigned char c = (unsigned char)*src;
+		if (c == 0x1c) // color escape: skip the escape and the color index after it
+		{
+			if (src[1] != '\0') ++src;
+			continue;
+		}
+		if (c < 0x20 && c != '\t')
+			continue;
+		dst[n++] = *src;
+	}
+	dst[n] = '\0';
+	++RecentLineTotal;
+}
+
+int C_RecentLineCount()
+{
+	return RecentLineTotal < (unsigned)RecentLineCount ? (int)RecentLineTotal : RecentLineCount;
+}
+
+// Index 0 is the oldest of the kept lines.
+const char *C_RecentLine(int index)
+{
+	if (index < 0 || index >= C_RecentLineCount())
+		return nullptr;
+	unsigned first = RecentLineTotal - (unsigned)C_RecentLineCount();
+	return RecentLines[(first + (unsigned)index) % RecentLineCount];
+}
+
 void AddToConsole (int printlevel, const char *text)
 {
+	RecordRecentLine(text);
 	conbuffer->AddText(printlevel, MakeUTF8(text));
 }
 
