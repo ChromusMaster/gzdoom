@@ -212,6 +212,7 @@ uint8_t* FHardwareTexture::MapBuffer()
 FHardwareTexture::~FHardwareTexture() 
 { 
 	if (glTexID != 0) glDeleteTextures(1, &glTexID);
+	if (glDepthID != 0) glDeleteRenderbuffers(1, &glDepthID);
 
 	if (texBuffer)
 		delete[] texBuffer;
