@@ -220,7 +220,11 @@ static int  GetCoreInfo()
 	if (GetLastError() == ERROR_INSUFFICIENT_BUFFER)
 	{
 		buffer = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION)malloc(returnLength);
-		if (!GetLogicalProcessorInformation(buffer, &returnLength)) return 0;
+		if (!GetLogicalProcessorInformation(buffer, &returnLength))
+		{
+			free(buffer);
+			return 0;
+		}
 	}
 	else
 	{
