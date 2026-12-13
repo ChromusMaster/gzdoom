@@ -170,7 +170,7 @@ void X11DisplayWindow::SetWindowIcon(const std::vector<std::shared_ptr<Image>>& 
 	int height = image->GetHeight();
 	const uint32_t* s = (const uint32_t*)image->GetData();
 
-	unsigned int size = (width * height) + 2; // header is 2 ints
+	size_t size = ((size_t)width * height) + 2; // header is 2 ints
 	unsigned long* data = (unsigned long*)malloc(size * sizeof(unsigned long));
 
 	// set header
@@ -475,7 +475,7 @@ double X11DisplayWindow::GetDpiScale() const
 
 void X11DisplayWindow::CreateBackbuffer(int width, int height)
 {
-	backbuffer.pixels = malloc(width * height * sizeof(uint32_t));
+	backbuffer.pixels = malloc((size_t)width * height * sizeof(uint32_t));
 	backbuffer.image = XCreateImage(display, DefaultVisual(display, screen), depth, ZPixmap, 0, (char*)backbuffer.pixels, width, height, 32, 0);
 	backbuffer.pixmap = XCreatePixmap(display, window, width, height, depth);
 	backbuffer.width = width;

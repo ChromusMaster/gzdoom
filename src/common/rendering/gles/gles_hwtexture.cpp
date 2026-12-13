@@ -195,7 +195,7 @@ void FHardwareTexture::AllocateBuffer(int w, int h, int texelsize)
 	if (texBuffer)
 		delete[] texBuffer;
 
-	texBuffer = new uint8_t[(w * h) * texelsize];
+	texBuffer = new uint8_t[(size_t)w * h * texelsize];
 	return;
 }
 

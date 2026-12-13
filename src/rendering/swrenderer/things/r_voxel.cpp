@@ -746,12 +746,12 @@ namespace swrenderer
 		{
 			if (OffscreenColorBuffer == nullptr)
 			{
-				OffscreenColorBuffer = new uint8_t[width * height * 4];
+				OffscreenColorBuffer = new uint8_t[(size_t)width * height * 4];
 			}
 			else if (OffscreenBufferWidth != width || OffscreenBufferHeight != height)
 			{
 				delete[] OffscreenColorBuffer;
-				OffscreenColorBuffer = new uint8_t[width * height * 4];
+				OffscreenColorBuffer = new uint8_t[(size_t)width * height * 4];
 			}
 		}
 		OffscreenBufferWidth = width;
