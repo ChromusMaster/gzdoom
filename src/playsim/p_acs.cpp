@@ -2321,7 +2321,23 @@ bool FBehavior::Init(FLevelLocals *Level, int lumpnum, FileReader * fr, int len,
 		delete[] object;
 		return false;
 	}
-    LibraryID = Level->Behaviors.StaticModules.Push (this) << LIBRARYID_SHIFT;
+	// Module headers are untrusted. Check the offsets before anything reads through them.
+	if (Format == ACS_Old)
+	{
+		uint32_t dirofs = LittleLong(((uint32_t *)object)[1]);
+		if (dirofs < 4 || dirofs > (uint32_t)len)
+		{
+			delete[] object;
+			return false;
+		}
+	}
+	else if (LittleLong(((uint32_t *)object)[1]) > (uint32_t)len)
+	{
+		delete[] object;
+		return false;
+	}
+
+	LibraryID = Level->Behaviors.StaticModules.Push (this) << LIBRARYID_SHIFT;
 
 	if (fr == NULL)
 	{
@@ -2347,7 +2363,7 @@ bool FBehavior::Init(FLevelLocals *Level, int lumpnum, FileReader * fr, int len,
 			 pretag == MAKE_ID('A','C','S','E')))
 		{
 			Format = (pretag == MAKE_ID('A','C','S','e')) ? ACS_LittleEnhanced : ACS_Enhanced;
-			Chunks = object + LittleLong(((uint32_t *)(object + dirofs))[-2]);
+			Chunks = object + ((LittleLong(((uint32_t *)(object + dirofs))[-2]) <= (uint32_t)len) ? LittleLong(((uint32_t *)(object + dirofs))[-2]) : (uint32_t)len);
 			// Forget about the compatibility cruft at the end of the lump
 			DataSize = LittleLong(((uint32_t *)object)[1]) - 8;
 		}
@@ -2464,7 +2480,8 @@ bool FBehavior::Init(FLevelLocals *Level, int lumpnum, FileReader * fr, int len,
 			int firstvar = LittleLong(chunk[2]);
 			for (i = 0; i < numvars; ++i)
 			{
-				MapVarStore[i+firstvar] = LittleLong(chunk[3+i]);
+				if (i + firstvar >= 0 && i + firstvar < NUM_MAPVARS)
+					MapVarStore[i+firstvar] = LittleLong(chunk[3+i]);
 			}
 			chunk = (uint32_t *)NextChunk ((uint8_t *)chunk);
 		}
@@ -2989,16 +3006,27 @@ void FBehavior::UnencryptStrings ()
 {
 	uint32_t *prevchunk = NULL;
 	uint32_t *chunk = (uint32_t *)FindChunk(MAKE_ID('S','T','R','E'));
+	uint8_t *modend = Data + DataSize;
 	while (chunk != NULL)
 	{
-		for (uint32_t strnum = 0; strnum < LittleLong(chunk[3]); ++strnum)
+		uint32_t count = LittleLong(chunk[3]);
+		for (uint32_t strnum = 0; strnum < count; ++strnum)
 		{
-			int ofs = LittleLong(chunk[5+strnum]);
+			// Stop at the first offset entry that lies outside the module.
+			if ((uint8_t *)&chunk[5 + strnum] + sizeof(uint32_t) > modend)
+				break;
+			uint64_t ofs = LittleLong(chunk[5+strnum]);
+			// Skip strings whose start lies outside the module.
+			if (ofs + 8 >= (uint64_t)(modend - (uint8_t *)chunk))
+				continue;
 			uint8_t *data = (uint8_t *)chunk + ofs + 8, last;
 			int p = (uint8_t)(ofs*157135);
 			int i = 0;
 			do
 			{
+				// The string is decrypted until a zero byte. Never write past the end of the module.
+				if (data + i >= modend)
+					break;
 				last = (data[i] ^= (uint8_t)(p+(i>>1)));
 				++i;
 			} while (last != 0);
@@ -3025,11 +3053,23 @@ void FBehavior::UnencryptStrings ()
 //
 //============================================================================
 
+// Applies strbin to the string at base+ofs, but only if it is terminated inside the module.
+// A corrupt offset is ignored instead of reading past the end of the module.
+static void StrbinWithin(uint8_t *base, int ofs, const uint8_t *modend)
+{
+	if (ofs < 0 || (size_t)ofs >= (size_t)(modend - base))
+		return;
+	uint8_t *s = base + ofs;
+	if (memchr(s, 0, modend - s) != nullptr)
+		strbin((char *)s);
+}
+
 void FBehavior::UnescapeStringTable(uint8_t *chunkstart, uint8_t *datastart, bool has_padding)
 {
 	assert(chunkstart != NULL);
 
 	uint32_t *chunk = (uint32_t *)chunkstart;
+	uint8_t *modend = Data + DataSize;
 
 	if (datastart == NULL)
 	{
@@ -3040,9 +3080,12 @@ void FBehavior::UnescapeStringTable(uint8_t *chunkstart, uint8_t *datastart, boo
 		chunk[0] = LittleLong(chunk[0]);
 		for (uint32_t strnum = 0; strnum < chunk[0]; ++strnum)
 		{
-			int ofs = LittleLong(chunk[1 + strnum]);	// Byte swap offset, if needed.
+			// Stop at the first offset entry that lies outside the module.
+			if ((uint8_t *)&chunk[1 + strnum] + sizeof(uint32_t) > modend)
+				break;
+			int ofs = LittleLong(chunk[1 + strnum]);    // Byte swap offset, if needed.
 			chunk[1 + strnum] = ofs;
-			strbin((char *)datastart + ofs);
+			StrbinWithin(datastart, ofs, modend);
 		}
 	}
 	else
@@ -3050,9 +3093,12 @@ void FBehavior::UnescapeStringTable(uint8_t *chunkstart, uint8_t *datastart, boo
 		chunk[1] = LittleLong(chunk[1]);
 		for (uint32_t strnum = 0; strnum < chunk[1]; ++strnum)
 		{
-			int ofs = LittleLong(chunk[3 + strnum]);	// Byte swap offset, if needed.
+			// Stop at the first offset entry that lies outside the module.
+			if ((uint8_t *)&chunk[3 + strnum] + sizeof(uint32_t) > modend)
+				break;
+			int ofs = LittleLong(chunk[3 + strnum]);    // Byte swap offset, if needed.
 			chunk[3 + strnum] = ofs;
-			strbin((char *)datastart + ofs);
+			StrbinWithin(datastart, ofs, modend);
 		}
 	}
 }
@@ -3227,29 +3273,48 @@ inline bool FBehavior::CopyStringToArray(int arraynum, int index, int maxLength,
 uint8_t *FBehavior::FindChunk (uint32_t id) const
 {
 	uint8_t *chunk = Chunks;
+	uint8_t *end = Data + DataSize;
 
-	while (chunk != NULL && chunk < Data + DataSize)
+	while (chunk != NULL && end - chunk >= 8)
 	{
+		// A chunk whose contents run past the end of the module is corrupt. Stop walking.
+		uint64_t size = LittleLong(((uint32_t *)chunk)[1]);
+		if (size > (uint64_t)(end - chunk) - 8)
+		{
+			return NULL;
+		}
 		if (((uint32_t *)chunk)[0] == id)
 		{
 			return chunk;
 		}
-		chunk += LittleLong(((uint32_t *)chunk)[1]) + 8;
+		chunk += size + 8;
 	}
 	return NULL;
 }
 
 uint8_t *FBehavior::NextChunk (uint8_t *chunk) const
 {
+	uint8_t *end = Data + DataSize;
 	uint32_t id = *(uint32_t *)chunk;
-	chunk += LittleLong(((uint32_t *)chunk)[1]) + 8;
-	while (chunk != NULL && chunk < Data + DataSize)
+	uint64_t size = LittleLong(((uint32_t *)chunk)[1]);
+	if (size > (uint64_t)(end - chunk) - 8)
 	{
+		return NULL;
+	}
+	chunk += size + 8;
+
+	while (chunk != NULL && end - chunk >= 8)
+	{
+		size = LittleLong(((uint32_t *)chunk)[1]);
+		if (size > (uint64_t)(end - chunk) - 8)
+		{
+			return NULL;
+		}
 		if (((uint32_t *)chunk)[0] == id)
 		{
 			return chunk;
 		}
-		chunk += LittleLong(((uint32_t *)chunk)[1]) + 8;
+		chunk += size + 8;
 	}
 	return NULL;
 }
