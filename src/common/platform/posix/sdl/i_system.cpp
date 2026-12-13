@@ -113,6 +113,19 @@ extern "C" int I_FileAvailable(const char* filename)
 void Mac_I_FatalError(const char* errortext);
 #endif
 
+// Starts a program without going through a shell, so its arguments are passed through
+// unchanged. Arguments may contain text taken from game data, which must never be
+// interpreted as shell syntax. This does not wait for the program to finish.
+static void I_StartProgramNoShell(const char* const* argv)
+{
+	pid_t pid = fork();
+	if (pid == 0)
+	{
+		execvp(argv[0], (char* const*)argv);
+		_exit(127);
+	}
+}
+
 #ifdef __unix__
 void Unix_I_FatalError(const char* errortext)
 {
@@ -121,10 +134,10 @@ void Unix_I_FatalError(const char* errortext)
 
 	if(I_FileAvailable("kdialog"))
 	{
-		FString cmd;
-		cmd << "kdialog --title \"" GAMENAME " " << GetVersionString()
-			<< "\" --msgbox \"" << errortext << "\"";
-		popen(cmd.GetChars(), "r");
+		FString title;
+		title << GAMENAME " " << GetVersionString();
+		const char* const args[] = { "kdialog", "--title", title.GetChars(), "--msgbox", errortext, nullptr };
+		I_StartProgramNoShell(args);
 	}
 #ifndef NO_GTK
 	else if (I_GtkAvailable())
