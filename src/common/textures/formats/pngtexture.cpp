@@ -722,7 +722,8 @@ FGameTexture *PNGTexture_CreateFromFile(PNGHandle *png, const FString &filename)
 	uint8_t interlace = data.ReadUInt8();
 
 	// Reject sizes that are not sane, since pixel buffers are sized from them.
-	if (width <= 0 || height <= 0 || (int64_t)width * height > (1 << 28)) return nullptr;
+	// FTexture stores the size as uint16_t, so larger images would be truncated and decoded wrongly.
+	if (width <= 0 || height <= 0 || width > 65535 || height > 65535 || (int64_t)width * height > (1 << 28)) return nullptr;
 
 	// Reject anything that cannot be put into a savegame picture by GZDoom itself.
 	if (compression != 0 || filter != 0 || interlace > 0 || bitdepth != 8 || (colortype != 2 && colortype != 3)) return nullptr;
