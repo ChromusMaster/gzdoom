@@ -109,6 +109,7 @@ FGLRenderer::~FGLRenderer()
 	if (mShaderManager != nullptr) delete mShaderManager;
 	if (mSamplerManager != nullptr) delete mSamplerManager;
 	if (mFBID != 0) glDeleteFramebuffers(1, &mFBID);
+	if (mLightMapID != 0) glDeleteTextures(1, (GLuint*)&mLightMapID);
 	if (mVAOID != 0)
 	{
 		glBindVertexArray(0);

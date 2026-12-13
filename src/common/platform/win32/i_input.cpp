@@ -412,6 +412,11 @@ LRESULT CALLBACK WndProc (HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 
 	case WM_KILLFOCUS:
 		I_CheckNativeMouse (true, false);	// Make sure mouse gets released right away
+		// Keys held when focus is lost will not send a key up event; release them now.
+		if (Keyboard != NULL)
+		{
+			Keyboard->AllKeysUp();
+		}
 		break;
 
 	case WM_SETFOCUS:
@@ -482,6 +487,10 @@ LRESULT CALLBACK WndProc (HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 	case WM_ACTIVATEAPP:
 		AppActive = (wParam == TRUE);
 		S_SetSoundPaused (wParam);
+		if (!AppActive && Keyboard != NULL)
+		{
+			Keyboard->AllKeysUp();
+		}
 		break;
 
 	case WM_ERASEBKGND:

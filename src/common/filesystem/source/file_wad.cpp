@@ -160,8 +160,18 @@ bool FWadFile::Open(LumpFilterInfo*, FileSystemMessageFunc Printf)
 	{
 		if (Entries[i].Method == METHOD_LZSS)
 		{
-			// compressed size is implicit.
-			Entries[i].CompressedSize = (i == NumLumps - 1 ? Reader.GetLength() : Entries[i + 1].Position) - Entries[i].Position;
+			// compressed size is implicit. It ends where the next lump starts, or at the end of the file.
+			size_t end = i == NumLumps - 1 ? (size_t)wadSize : Entries[i + 1].Position;
+			Entries[i].CompressedSize = end > Entries[i].Position ? end - Entries[i].Position : 0;
+		}
+		// A lump must lie entirely within the file. Otherwise it is emptied rather than read
+		// from beyond the end of the file, which would also allocate whatever size the directory claims.
+		if ((uint64_t)Entries[i].Position + Entries[i].CompressedSize > (uint64_t)wadSize)
+		{
+			Printf(FSMessageLevel::Warning, "%s: Lump %s lies outside the file and will be ignored.\n", FileName, Entries[i].FileName);
+			Entries[i].Position = 0;
+			Entries[i].Length = Entries[i].CompressedSize = 0;
+			Entries[i].Method = METHOD_STORED;
 		}
 	}
 

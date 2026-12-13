@@ -195,7 +195,7 @@ void FHardwareTexture::AllocateBuffer(int w, int h, int texelsize)
 	if (texBuffer)
 		delete[] texBuffer;
 
-	texBuffer = new uint8_t[(w * h) * texelsize];
+	texBuffer = new uint8_t[(size_t)w * h * texelsize];
 	return;
 }
 
@@ -212,6 +212,7 @@ uint8_t* FHardwareTexture::MapBuffer()
 FHardwareTexture::~FHardwareTexture() 
 { 
 	if (glTexID != 0) glDeleteTextures(1, &glTexID);
+	if (glDepthID != 0) glDeleteRenderbuffers(1, &glDepthID);
 
 	if (texBuffer)
 		delete[] texBuffer;

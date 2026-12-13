@@ -174,8 +174,9 @@ public:
 		Pitch = w*4;
 		Width = w;
 		Height = h;
-		data = new uint8_t[4*w*h];
-		memset(data, 0, 4*w*h);
+		// Compute in size_t: w and h can be 65535 each, and 4*w*h overflows int.
+		data = new uint8_t[(size_t)4 * w * h];
+		memset(data, 0, (size_t)4 * w * h);
 		FreeBuffer = true;
 		ClipRect.x = ClipRect.y = 0;
 		ClipRect.width = w;

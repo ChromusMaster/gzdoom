@@ -107,6 +107,7 @@ public:
 
 	FileData& operator = (const FileData& copy)
 	{
+		if (this == &copy) return *this;	// self-assignment must not free the buffer it copies from
 		if (owned && memory) free(memory);
 		length = copy.length;
 		owned = copy.owned;
@@ -121,6 +122,7 @@ public:
 
 	FileData& operator = (FileData&& copy) noexcept
 	{
+		if (this == &copy) return *this;
 		if (owned && memory) free(memory);
 		length = copy.length;
 		owned = copy.owned;
@@ -145,9 +147,15 @@ public:
 	void* allocate(size_t len)
 	{
 		if (!owned) memory = nullptr;
+		void* newmem = realloc(memory, len);
+		if (newmem == nullptr && len > 0)
+		{
+			// The old buffer stays owned here, so the destructor still frees it.
+			throw FileSystemException("FileData: out of memory allocating %zu bytes", len);
+		}
+		memory = newmem;
 		length = len;
 		owned = true;
-		memory = realloc(memory, length);
 		return memory;
 	}
 

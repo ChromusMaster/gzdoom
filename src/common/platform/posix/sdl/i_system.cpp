@@ -39,6 +39,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -91,15 +93,37 @@ void I_SetIWADInfo()
 {
 }
 
+// Returns non-zero if an executable named filename exists in one of the
+// directories listed in PATH. No shell and no external program is started,
+// so the name is never interpreted by a shell.
 extern "C" int I_FileAvailable(const char* filename)
 {
-	FString cmd = "which {0} >/dev/null 2>&1";
-	cmd.Substitute("{0}", filename);
+	if (filename == nullptr || *filename == '\0' || strchr(filename, '/') != nullptr)
+		return 0;
 
-	if (FILE* f = popen(cmd.GetChars(), "r"))
+	const char* pathenv = getenv("PATH");
+	if (pathenv == nullptr)
+		return 0;
+
+	const std::string dirs = pathenv;
+	size_t start = 0;
+	while (start <= dirs.size())
 	{
-		int status = pclose(f);
-		return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+		size_t end = dirs.find(':', start);
+		if (end == std::string::npos)
+			end = dirs.size();
+
+		// An empty entry in PATH means the current directory.
+		std::string dir = dirs.substr(start, end - start);
+		if (dir.empty())
+			dir = ".";
+
+		const std::string candidate = dir + "/" + filename;
+		struct stat st;
+		if (stat(candidate.c_str(), &st) == 0 && S_ISREG(st.st_mode) && access(candidate.c_str(), X_OK) == 0)
+			return 1;
+
+		start = end + 1;
 	}
 
 	return 0;
@@ -113,6 +137,19 @@ extern "C" int I_FileAvailable(const char* filename)
 void Mac_I_FatalError(const char* errortext);
 #endif
 
+// Starts a program without going through a shell, so its arguments are passed through
+// unchanged. Arguments may contain text taken from game data, which must never be
+// interpreted as shell syntax. This does not wait for the program to finish.
+static void I_StartProgramNoShell(const char* const* argv)
+{
+	pid_t pid = fork();
+	if (pid == 0)
+	{
+		execvp(argv[0], (char* const*)argv);
+		_exit(127);
+	}
+}
+
 #ifdef __unix__
 void Unix_I_FatalError(const char* errortext)
 {
@@ -121,10 +158,10 @@ void Unix_I_FatalError(const char* errortext)
 
 	if(I_FileAvailable("kdialog"))
 	{
-		FString cmd;
-		cmd << "kdialog --title \"" GAMENAME " " << GetVersionString()
-			<< "\" --msgbox \"" << errortext << "\"";
-		popen(cmd.GetChars(), "r");
+		FString title;
+		title << GAMENAME " " << GetVersionString();
+		const char* const args[] = { "kdialog", "--title", title.GetChars(), "--msgbox", errortext, nullptr };
+		I_StartProgramNoShell(args);
 	}
 #ifndef NO_GTK
 	else if (I_GtkAvailable())

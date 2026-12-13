@@ -260,6 +260,22 @@ static void crash_catcher(int signum, siginfo_t *siginfo, void *context)
 	}
 }
 
+/* Runs a program without a shell, so the log file path is passed as a plain argument. */
+static void cc_run_program(char *const argv[])
+{
+	pid_t pid = fork();
+	if (pid == 0)
+	{
+		execvp(argv[0], argv);
+		_exit(127);
+	}
+	if (pid > 0)
+	{
+		int status;
+		waitpid(pid, &status, 0);
+	}
+}
+
 static void crash_handler(const char *logfile)
 {
 	const char *sigdesc = "";
@@ -367,16 +383,21 @@ static void crash_handler(const char *logfile)
 
 	if(logfile)
 	{
-		char buf[512];
-
 		if(I_FileAvailable("kdialog"))
-			snprintf(buf, sizeof(buf), "kdialog --title \"Very Fatal Error\" --textbox \"%s\" 800 600", logfile);
+		{
+			char *const args[] = { "kdialog", "--title", "Very Fatal Error", "--textbox", (char *)logfile, "800", "600", NULL };
+			cc_run_program(args);
+		}
 		else if(I_FileAvailable("gxmessage"))
-			snprintf(buf, sizeof(buf), "gxmessage -buttons \"Okay:0\" -geometry 800x600 -title \"Very Fatal Error\" -center -file \"%s\"", logfile);
+		{
+			char *const args[] = { "gxmessage", "-buttons", "Okay:0", "-geometry", "800x600", "-title", "Very Fatal Error", "-center", "-file", (char *)logfile, NULL };
+			cc_run_program(args);
+		}
 		else
-			snprintf(buf, sizeof(buf), "xmessage -buttons \"Okay:0\" -center -file \"%s\"", logfile);
-
-		system(buf);
+		{
+			char *const args[] = { "xmessage", "-buttons", "Okay:0", "-center", "-file", (char *)logfile, NULL };
+			cc_run_program(args);
+		}
 	}
 	exit(0);
 }

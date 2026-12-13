@@ -50,6 +50,32 @@ namespace FileSys {
 
 //-----------------------------------------------------------------------
 //
+// Returns the byte size of the central directory entry at p (header, name,
+// extra field and comment), or 0 if the entry does not fit within [p, end).
+// Every untrusted directory entry must pass this check before it is read.
+//
+//-----------------------------------------------------------------------
+
+// Largest uncompressed entry accepted from a ZIP archive (1.5 GiB).
+static constexpr uint64_t ZIP_MAX_ENTRY_SIZE = 1536ull * 1024 * 1024;
+// Largest total of uncompressed data accepted from all entries of one archive (1.5 GiB).
+static constexpr uint64_t ZIP_MAX_TOTAL_SIZE = 1536ull * 1024 * 1024;
+// Entries whose compressed data is larger than this are also checked for compression ratio.
+static constexpr uint64_t ZIP_RATIO_CHECK_MIN_COMPRESSED = 50ull * 1024 * 1024;
+// Maximum allowed uncompressed/compressed ratio for those large entries.
+static constexpr uint64_t ZIP_MAX_RATIO = 100;
+
+static size_t Zip_CentralEntrySize(const char *p, const char *end)
+{
+	if ((size_t)(end - p) < sizeof(FZipCentralDirectoryInfo)) return 0;
+	auto hdr = (const FZipCentralDirectoryInfo *)p;
+	size_t total = sizeof(FZipCentralDirectoryInfo) + LittleShort(hdr->NameLength) +
+				   LittleShort(hdr->ExtraLength) + LittleShort(hdr->CommentLength);
+	return total <= (size_t)(end - p) ? total : 0;
+}
+
+//-----------------------------------------------------------------------
+//
 // Finds the central directory end record in the end of the file.
 // Taken from Quake3 source but the file in question is not GPL'ed. ;)
 //
@@ -179,10 +205,25 @@ bool FZipFile::Open(LumpFilterInfo* filter, FileSystemMessageFunc Printf)
 		dirsize = info.DirectorySize;
 		DirectoryOffset = info.DirectoryOffset;
 	}
+	// Make sure the directory lies entirely within the file before it is read.
+	const uint64_t fileSize = (uint64_t)Reader.GetLength();
+	if (dirsize > fileSize || DirectoryOffset > fileSize - dirsize ||
+		(uint64_t)NumLumps * sizeof(FZipCentralDirectoryInfo) > dirsize)
+	{
+		Printf(FSMessageLevel::Error, "%s: Central directory corrupted.\n", FileName);
+		return false;
+	}
+
 	// Load the entire central directory. Too bad that this contains variable length entries...
-	void *directory = malloc(dirsize);
+	void *directory = malloc((size_t)dirsize);
+	if (directory == nullptr && dirsize > 0)
+	{
+		Printf(FSMessageLevel::Error, "%s: Central directory could not be loaded.\n", FileName);
+		return false;
+	}
 	Reader.Seek(DirectoryOffset, FileReader::SeekSet);
 	Reader.Read(directory, dirsize);
+	const char *dirend = (const char*)directory + (size_t)dirsize;
 
 	char *dirptr = (char*)directory;
 
@@ -194,44 +235,35 @@ bool FZipFile::Open(LumpFilterInfo* filter, FileSystemMessageFunc Printf)
 	// This will only be done if there is either a MAPINFO, ZMAPINFO or GAMEINFO lump in the subdirectory, denoting a ZDoom mod.
 	if (NumLumps > 1) for (uint32_t i = 0; i < NumLumps; i++)
 	{
-		FZipCentralDirectoryInfo *zip_fh = (FZipCentralDirectoryInfo *)dirptr;
-
-		int len = LittleShort(zip_fh->NameLength);
-		std::string name(dirptr + sizeof(FZipCentralDirectoryInfo), len);
-
-		dirptr += sizeof(FZipCentralDirectoryInfo) +
-			LittleShort(zip_fh->NameLength) +
-			LittleShort(zip_fh->ExtraLength) +
-			LittleShort(zip_fh->CommentLength);
-
-		if (dirptr > ((char*)directory) + dirsize)	// This directory entry goes beyond the end of the file.
+		size_t entrysize = Zip_CentralEntrySize(dirptr, dirend);
+		if (entrysize == 0)  // This directory entry goes beyond the end of the directory.
 		{
 			free(directory);
-			Printf(FSMessageLevel::Error, "%s: Central directory corrupted.", FileName);
+			Printf(FSMessageLevel::Error, "%s: Central directory corrupted.\n", FileName);
 			return false;
 		}
+		dirptr += entrysize;
 	}
 
 	dirptr = (char*)directory;
 	AllocateEntries(NumLumps);
 	auto Entry = Entries;
+	uint64_t totalUncompressed = 0;
+	bool totalExceeded = false;
 	for (uint32_t i = 0; i < NumLumps; i++)
 	{
 		FZipCentralDirectoryInfo *zip_fh = (FZipCentralDirectoryInfo *)dirptr;
 
-		int len = LittleShort(zip_fh->NameLength);
-		std::string name(dirptr + sizeof(FZipCentralDirectoryInfo), len);
-		dirptr += sizeof(FZipCentralDirectoryInfo) + 
-				  LittleShort(zip_fh->NameLength) + 
-				  LittleShort(zip_fh->ExtraLength) + 
-				  LittleShort(zip_fh->CommentLength);
-
-		if (dirptr > ((char*)directory) + dirsize)	// This directory entry goes beyond the end of the file.
+		size_t entrysize = Zip_CentralEntrySize(dirptr, dirend);
+		if (entrysize == 0)  // This directory entry goes beyond the end of the directory.
 		{
 			free(directory);
-			Printf(FSMessageLevel::Error, "%s: Central directory corrupted.", FileName);
+			Printf(FSMessageLevel::Error, "%s: Central directory corrupted.\n", FileName);
 			return false;
 		}
+		int len = LittleShort(zip_fh->NameLength);
+		std::string name(dirptr + sizeof(FZipCentralDirectoryInfo), len);
+		dirptr += entrysize;
 
 		// skip Directories
 		if (name.empty() || (name.back() == '/' && LittleLong(zip_fh->UncompressedSize32) == 0))
@@ -266,32 +298,75 @@ bool FZipFile::Open(LumpFilterInfo* filter, FileSystemMessageFunc Printf)
 		uint32_t UncompressedSize =LittleLong(zip_fh->UncompressedSize32);
 		uint32_t CompressedSize = LittleLong(zip_fh->CompressedSize32);
 		uint64_t LocalHeaderOffset = LittleLong(zip_fh->LocalHeaderOffset32);
-		if (zip_fh->ExtraLength > 0)
+		if (LittleShort(zip_fh->ExtraLength) > 0)
 		{
-			uint8_t* rawext = (uint8_t*)zip_fh + sizeof(*zip_fh) + zip_fh->NameLength;
-			uint32_t ExtraLength = LittleLong(zip_fh->ExtraLength);
-			
-			while (ExtraLength > 0)
+			uint8_t* rawext = (uint8_t*)zip_fh + sizeof(*zip_fh) + LittleShort(zip_fh->NameLength);
+			uint32_t ExtraLength = LittleShort(zip_fh->ExtraLength);
+			bool tooLarge = false;
+
+			while (ExtraLength >= 4)
 			{
 				auto zip_64 = (FZipCentralDirectoryInfo64BitExt*)rawext;
-				uint32_t BlockLength = LittleLong(zip_64->Length);
+				uint32_t BlockLength = LittleShort(zip_64->Length);
+				// A block that does not fit in the remaining extra data is malformed. Stop parsing.
+				if (BlockLength > ExtraLength - 4) break;
 				rawext += BlockLength + 4;
 				ExtraLength -= BlockLength + 4;
-				if (LittleLong(zip_64->Type) == 1 && BlockLength >= 0x18)
+				if (LittleShort(zip_64->Type) == 1 && BlockLength >= 0x18)
 				{
 					if (zip_64->CompressedSize > 0x7fffffff || zip_64->UncompressedSize > 0x7fffffff)
 					{
 						// The file system is limited to 32 bit file sizes;
 						Printf(FSMessageLevel::Warning, "%s: '%s' is too large.\n", FileName, name.c_str());
-						skipped++;
-						continue;
+						tooLarge = true;
+						break;
 					}
 					UncompressedSize = (uint32_t)zip_64->UncompressedSize;
 					CompressedSize = (uint32_t)zip_64->CompressedSize;
 					LocalHeaderOffset = zip_64->LocalHeaderOffset;
 				}
 			}
+			if (tooLarge)
+			{
+				skipped++;
+				continue;
+			}
 		}
+
+		// Refuse entries whose declared uncompressed size is larger than the limit. The data is read
+		// into memory in one piece, so a crafted size would otherwise force a huge allocation (zip bomb).
+		if (UncompressedSize > ZIP_MAX_ENTRY_SIZE)
+		{
+			Printf(FSMessageLevel::Error, "%s: '%s' is larger than the %llu MB limit and was skipped.\n", FileName, name.c_str(), (unsigned long long)(ZIP_MAX_ENTRY_SIZE >> 20));
+			skipped++;
+			continue;
+		}
+
+		// The entry's data must lie entirely within the file.
+		if (LocalHeaderOffset > fileSize || CompressedSize > fileSize - LocalHeaderOffset)
+		{
+			Printf(FSMessageLevel::Error, "%s: '%s' lies outside the file.\n", FileName, name.c_str());
+			skipped++;
+			continue;
+		}
+
+		// Large entries that expand far beyond their compressed size are typical zip bombs.
+		if (CompressedSize > ZIP_RATIO_CHECK_MIN_COMPRESSED && UncompressedSize > ZIP_MAX_RATIO * (uint64_t)CompressedSize)
+		{
+			Printf(FSMessageLevel::Error, "%s: '%s' has a compression ratio above %llu:1 and was skipped.\n", FileName, name.c_str(), (unsigned long long)ZIP_MAX_RATIO);
+			skipped++;
+			continue;
+		}
+
+		// Stop accepting entries once the archive's total uncompressed size would exceed the limit.
+		if (totalExceeded || totalUncompressed + UncompressedSize > ZIP_MAX_TOTAL_SIZE)
+		{
+			if (!totalExceeded) Printf(FSMessageLevel::Error, "%s: total uncompressed size exceeds the %llu MB limit; the remaining entries were skipped.\n", FileName, (unsigned long long)(ZIP_MAX_TOTAL_SIZE >> 20));
+			totalExceeded = true;
+			skipped++;
+			continue;
+		}
+		totalUncompressed += UncompressedSize;
 
 		Entry->FileName = NormalizeFileName(name.c_str());
 		Entry->Length = UncompressedSize;
