@@ -65,6 +65,10 @@ void C_NewModeAdjust (void);
 void C_Ticker (void);
 
 void AddToConsole (int printlevel, const char *string);
+
+// Recent console lines for the crash report. C_RecentLine returns nullptr when out of range.
+int C_RecentLineCount();
+const char *C_RecentLine(int index);
 int PrintString (int printlevel, const char *string);
 int PrintStringHigh (const char *string);
 int VPrintf (int printlevel, const char *format, va_list parms) GCCFORMAT(2);

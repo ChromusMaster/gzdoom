@@ -344,7 +344,7 @@ ufailit:
 		return false;
 	}
 
-	hr = Device->SetCooperativeLevel(mainwindow.GetHandle(), DISCL_NONEXCLUSIVE | DISCL_BACKGROUND);
+	hr = Device->SetCooperativeLevel(mainwindow.GetHandle(), DISCL_NONEXCLUSIVE | DISCL_FOREGROUND);
 	if (FAILED(hr))
 	{
 		goto ufailit;
@@ -444,7 +444,9 @@ bool FRawKeyboard::GetDevice()
 
 	rid.usUsagePage = HID_GENERIC_DESKTOP_PAGE;
 	rid.usUsage = HID_GDP_KEYBOARD;
-	rid.dwFlags = RIDEV_INPUTSINK;
+	// Only receive keyboard input while the game window has focus. RIDEV_INPUTSINK
+	// would let the process see keystrokes sent to other windows.
+	rid.dwFlags = 0;
 	rid.hwndTarget = mainwindow.GetHandle();
 	if (!RegisterRawInputDevices(&rid, 1, sizeof(rid)))
 	{
