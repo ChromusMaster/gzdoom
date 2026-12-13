@@ -577,6 +577,12 @@ static void GetPacket(sockaddr_in* const from = nullptr)
 			msgSize = 0;
 		}
 	}
+	else if (msgSize > 0 && msgSize < 5)
+	{
+		// Too short to hold a checksum and a command header. Drop it.
+		client = -1;
+		msgSize = 0;
+	}
 	else if (msgSize > 0)
 	{
 		const uint8_t* dataStart = &TransmitBuffer[4];

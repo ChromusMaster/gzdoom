@@ -1885,7 +1885,12 @@ void Net_ReadGameInfo(TArrayView<uint8_t>& stream)
 		auto load = ReadString(stream);
 		// Don't override the existing argument in case they need to use
 		// a custom savefile name.
-		if (!Args->CheckParm("-loadgame"))
+		if (strpbrk(load, "/\\:") != nullptr || strstr(load, "..") != nullptr)
+		{
+			// The host picks this name. Only a plain file name in the savegame folder is accepted.
+			Printf("Ignoring savegame name sent by the host: %s\n", load);
+		}
+		else if (!Args->CheckParm("-loadgame"))
 		{
 			Args->AppendArg("-loadgame");
 			Args->AppendArg(load);
