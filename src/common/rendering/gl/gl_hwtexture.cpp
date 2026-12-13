@@ -210,6 +210,7 @@ FHardwareTexture::~FHardwareTexture()
 { 
 	if (glTexID != 0) glDeleteTextures(1, &glTexID);
 	if (glBufferID != 0) glDeleteBuffers(1, &glBufferID);
+	if (glDepthID != 0) glDeleteRenderbuffers(1, &glDepthID);
 }
 
 
