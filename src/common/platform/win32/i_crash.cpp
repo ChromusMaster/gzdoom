@@ -59,6 +59,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <dxgi.h>
+#include <d3d10.h>
+#include "c_cvars.h"
+EXTERN_CVAR(Int, vid_preferbackend)
 #include <string.h>
 #include "resource.h"
 #include "version.h"
@@ -824,6 +828,56 @@ static std::string ReadCPUBrand ()
 }
 #endif
 
+// Adapter name, PCI ids, dedicated memory and the user-mode driver version, read through DXGI.
+// DXGI is loaded at run time so the crash handler does not depend on it being present.
+// Returns false if DXGI is unavailable, so the caller can fall back to a simpler query.
+static bool AddDXGIAdapters (HANDLE file)
+{
+	HMODULE dxgi = LoadLibraryExW (L"dxgi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+	if (dxgi == NULL)
+	{
+		return false;
+	}
+	bool ok = false;
+	typedef HRESULT (WINAPI *CreateFactoryProc) (REFIID riid, void **ppFactory);
+	CreateFactoryProc createFactory = (CreateFactoryProc)GetProcAddress (dxgi, "CreateDXGIFactory1");
+	if (createFactory != NULL)
+	{
+		IDXGIFactory1 *factory = NULL;
+		if (SUCCEEDED (createFactory (__uuidof(IDXGIFactory1), (void **)&factory)) && factory != NULL)
+		{
+			ok = true;
+			for (UINT i = 0; i < 8; ++i)
+			{
+				IDXGIAdapter1 *adapter = NULL;
+				if (factory->EnumAdapters1 (i, &adapter) == DXGI_ERROR_NOT_FOUND || adapter == NULL)
+				{
+					break;
+				}
+				DXGI_ADAPTER_DESC1 desc = {};
+				adapter->GetDesc1 (&desc);
+				// The user-mode driver version is packed into an LARGE_INTEGER: major.minor.build.revision.
+				LARGE_INTEGER umd = {};
+				FString driver = "unknown";
+				if (SUCCEEDED (adapter->CheckInterfaceSupport (__uuidof(ID3D10Device), &umd)))
+				{
+					driver.Format ("%d.%d.%d.%d", (int)(umd.HighPart >> 16), (int)(umd.HighPart & 0xFFFF),
+						(int)(umd.LowPart >> 16), (int)(umd.LowPart & 0xFFFF));
+				}
+				FString name (desc.Description);
+				Writef (file, "Display adapter %u: %s\r\n", i, name.GetChars ());
+				Writef (file, "  Vendor %04X  Device %04X  Driver version %s  Dedicated memory %lu MB%s\r\n",
+					desc.VendorId, desc.DeviceId, driver.GetChars (), (DWORD)(desc.DedicatedVideoMemory >> 20),
+					(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ? "  (software)" : "");
+				adapter->Release ();
+			}
+			factory->Release ();
+		}
+	}
+	FreeLibrary (dxgi);
+	return ok;
+}
+
 // Hardware, engine version and the last console lines. Nothing here identifies the
 // owner: names are scrubbed and no account, e-mail or network identifiers are read.
 static void AddSystemInfo (HANDLE file)
@@ -846,14 +900,24 @@ static void AddSystemInfo (HANDLE file)
 			(DWORD)(mem.ullTotalPhys >> 20), (DWORD)(mem.ullAvailPhys >> 20));
 	}
 
-	// Display adapters. Driver version is not available from this API.
-	for (DWORD i = 0; i < 8; ++i)
+	// Render backend as preferred in the options. A failed Vulkan start falls back to OpenGL,
+	// so this is the requested backend, not necessarily the one in use.
+	static const char *const backendNames[] = { "OpenGL", "Vulkan", "OpenGL ES" };
+	int backend = vid_preferbackend;
+	Writef (file, "Render backend (requested): %s\r\n",
+		backend >= 0 && backend < (int)countof (backendNames) ? backendNames[backend] : "unknown");
+
+	if (!AddDXGIAdapters (file))
 	{
-		DISPLAY_DEVICEA dev = { sizeof (dev) };
-		if (!EnumDisplayDevicesA (NULL, i, &dev, 0))
-			break;
-		Writef (file, "Display adapter %lu: %s%s\r\n", i, dev.DeviceString,
-			(dev.StateFlags & DISPLAY_DEVICE_ACTIVE) ? " (active)" : "");
+		// DXGI not available: list the display devices without driver details.
+		for (DWORD i = 0; i < 8; ++i)
+		{
+			DISPLAY_DEVICEA dev = { sizeof (dev) };
+			if (!EnumDisplayDevicesA (NULL, i, &dev, 0))
+				break;
+			Writef (file, "Display device %lu: %s%s\r\n", i, dev.DeviceString,
+				(dev.StateFlags & DISPLAY_DEVICE_ACTIVE) ? " (active)" : "");
+		}
 	}
 
 	std::string cmdline = ScrubPersonalNames (std::string (FString (GetCommandLineW ()).GetChars ()));
