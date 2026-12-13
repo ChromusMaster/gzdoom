@@ -56,6 +56,9 @@ namespace FileSys {
 //
 //-----------------------------------------------------------------------
 
+// Largest uncompressed entry accepted from a ZIP archive (1.5 GiB).
+static constexpr uint64_t ZIP_MAX_ENTRY_SIZE = 1536ull * 1024 * 1024;
+
 static size_t Zip_CentralEntrySize(const char *p, const char *end)
 {
 	if ((size_t)(end - p) < sizeof(FZipCentralDirectoryInfo)) return 0;
@@ -320,6 +323,15 @@ bool FZipFile::Open(LumpFilterInfo* filter, FileSystemMessageFunc Printf)
 				skipped++;
 				continue;
 			}
+		}
+
+		// Refuse entries whose declared uncompressed size is larger than the limit. The data is read
+		// into memory in one piece, so a crafted size would otherwise force a huge allocation (zip bomb).
+		if (UncompressedSize > ZIP_MAX_ENTRY_SIZE)
+		{
+			Printf(FSMessageLevel::Error, "%s: '%s' is larger than the %llu MB limit and was skipped.\n", FileName, name.c_str(), (unsigned long long)(ZIP_MAX_ENTRY_SIZE >> 20));
+			skipped++;
+			continue;
 		}
 
 		// The entry's data must lie entirely within the file.
