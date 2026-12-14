@@ -1,0 +1,171 @@
+name: "Code Analysis (C/C++)"
+
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
+  schedule:
+    - cron: "29 5 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    name: CodeQL (C/C++ Security & Quality)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      security-events: write
+      packages: read
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install GZDoom build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build pkg-config git \
+            libsdl2-dev zlib1g-dev libbz2-dev libjpeg-dev \
+            libfluidsynth-dev libgme-dev libopenal-dev \
+            libmpg123-dev libsndfile1-dev libgtk-3-dev \
+            libgl1-mesa-dev libglew-dev libvpx-dev libvulkan-dev
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: c-cpp
+          build-mode: manual
+          queries: security-and-quality
+          config: |
+            paths:
+              - src
+            paths-ignore:
+              - libraries
+              - tools
+
+      - name: Configure and build GZDoom
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DFORCE_INTERNAL_ZMUSIC=ON \
+            -DFORCE_INTERNAL_ASMJIT=ON \
+            -DFORCE_INTERNAL_CPPDAP=ON
+          cmake --build build --parallel "$(nproc)"
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:c-cpp"
+
+  cppcheck:
+    name: Cppcheck (All & Inconclusive)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      security-events: write
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install dependencies and Cppcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build pkg-config git cppcheck \
+            libsdl2-dev zlib1g-dev libbz2-dev libjpeg-dev \
+            libfluidsynth-dev libgme-dev libopenal-dev \
+            libmpg123-dev libsndfile1-dev libgtk-3-dev \
+            libgl1-mesa-dev libglew-dev libvpx-dev libvulkan-dev
+
+      - name: Generate compile_commands.json
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DFORCE_INTERNAL_ZMUSIC=ON \
+            -DFORCE_INTERNAL_ASMJIT=ON \
+            -DFORCE_INTERNAL_CPPDAP=ON
+
+      - name: Run Cppcheck on src/
+        run: |
+          cppcheck \
+            --project=build/compile_commands.json \
+            --enable=all \
+            --inconclusive \
+            --inline-suppr \
+            --std=c++17 \
+            --platform=unix64 \
+            --file-filter="*/src/*" \
+            -i "${{ github.workspace }}/libraries" \
+            -i "${{ github.workspace }}/build" \
+            -j "$(nproc)" \
+            --xml \
+            --output-file=cppcheck-report.xml
+
+      - name: Convert Cppcheck XML to SARIF
+        uses: Flast/cppcheck-sarif@v2
+        with:
+          input: cppcheck-report.xml
+          output: cppcheck-report.sarif
+
+      - name: Upload Cppcheck SARIF
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: cppcheck-report.sarif
+          category: "/analyzer:cppcheck"
+
+  clang-tidy:
+    name: Clang-Tidy & Clang Static Analyzer
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install dependencies and Clang-Tidy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang clang-tidy cmake ninja-build pkg-config git \
+            libsdl2-dev zlib1g-dev libbz2-dev libjpeg-dev \
+            libfluidsynth-dev libgme-dev libopenal-dev \
+            libmpg123-dev libsndfile1-dev libgtk-3-dev \
+            libgl1-mesa-dev libglew-dev libvpx-dev libvulkan-dev
+
+      - name: Configure CMake with Clang
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DFORCE_INTERNAL_ZMUSIC=ON \
+            -DFORCE_INTERNAL_ASMJIT=ON \
+            -DFORCE_INTERNAL_CPPDAP=ON
+
+      - name: Run Clang-Tidy on src/
+        run: |
+          run-clang-tidy \
+            -p build \
+            -j "$(nproc)" \
+            -header-filter="^${{ github.workspace }}/src/.*" \
+            -checks="-*,bugprone-*,cert-*,clang-analyzer-*,concurrency-*,misc-*,performance-*,portability-*,security-*" \
+            "^${{ github.workspace }}/src/.*" \
+            2>&1 | tee clang-tidy-report.txt || true
+
+      - name: Upload Clang-Tidy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clang-tidy-report
+          path: clang-tidy-report.txt
